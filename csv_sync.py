@@ -7,7 +7,7 @@ LungMirror 外部 CSV 数据同步模块
 
 import csv
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +18,64 @@ from health_engine import HealthEngine, calc_initial_health
 logger = logging.getLogger("LungMirror.csv_sync")
 
 
+# 支持的日期格式列表（按优先级尝试）
+_DATE_FORMATS = [
+    "%Y-%m-%d",   # 2026-06-13
+    "%Y/%m/%d",   # 2026/06/13
+    "%Y/%-m/%-d", # 2026/6/13  (Windows Python 支持 %-m)
+    "%Y年%m月%d日", # 2026年06月13日
+    "%m/%d/%Y",   # 06/13/2026 (美式)
+    "%d/%m/%Y",   # 13/06/2026 (欧式)
+]
+
+
+def _parse_date_flexible(date_str: str) -> Optional[date]:
+    """
+    灵活解析日期字符串，支持多种格式
+
+    优先尝试 ISO 格式，然后依次尝试其他格式。
+    对于 YYYY/M/D 这种无前导零的斜杠格式，手动替换为横线后用 fromisoformat。
+    """
+    date_str = date_str.strip()
+
+    # 1. 先试 ISO 格式 YYYY-MM-DD
+    try:
+        return date.fromisoformat(date_str)
+    except ValueError:
+        pass
+
+    # 2. 斜杠格式 YYYY/M/D 或 YYYY/MM/DD → 替换为横线
+    if "/" in date_str:
+        parts = date_str.split("/")
+        if len(parts) == 3:
+            try:
+                y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+                if 1 <= m <= 12 and 1 <= d <= 31 and y > 1900:
+                    return date(y, m, d)
+            except (ValueError, IndexError):
+                pass
+
+    # 3. 中文格式 YYYY年M月D日
+    if "年" in date_str:
+        try:
+            cleaned = date_str.replace("年", "-").replace("月", "-").replace("日", "")
+            parts = cleaned.split("-")
+            if len(parts) == 3:
+                y, m, d = int(parts[0]), int(parts[1]), int(parts[2])
+                return date(y, m, d)
+        except (ValueError, IndexError):
+            pass
+
+    # 4. 尝试 datetime.strptime 逐格式
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(date_str, fmt).date()
+        except ValueError:
+            continue
+
+    return None
+
+
 def read_csv_records(csv_path: str) -> list[dict]:
     """
     读取外部 CSV 文件，返回记录列表
@@ -26,7 +84,8 @@ def read_csv_records(csv_path: str) -> list[dict]:
     - 日期,抽烟根数,备注
     - 日期,抽烟根数
 
-    日期格式：YYYY-MM-DD
+    支持的日期格式：YYYY-MM-DD, YYYY/MM/DD, YYYY/M/D, YYYY年M月D日 等
+    支持的编码：UTF-8 (BOM), UTF-8, GBK, GB18030
     抽烟根数：整数
     """
     records = []
@@ -35,29 +94,48 @@ def read_csv_records(csv_path: str) -> list[dict]:
         logger.warning(f"CSV 文件不存在: {csv_path}")
         return records
 
+    # 尝试多种编码（中文 Windows 常用 GBK，也支持 UTF-8 BOM 和 UTF-8）
+    content = None
+    for encoding in ("utf-8-sig", "utf-8", "gbk", "gb18030", "latin-1"):
+        try:
+            with open(path, "r", encoding=encoding) as f:
+                content = f.read()
+            break
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+
+    if content is None:
+        logger.error(f"无法解码 CSV 文件: {csv_path}")
+        return records
+
     try:
-        with open(path, "r", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                try:
-                    # 兼容不同列名
-                    date_str = row.get("日期", row.get("date", "")).strip()
-                    cigs_str = row.get("抽烟根数", row.get("cigarettes", "0")).strip()
+        import io
+        reader = csv.DictReader(io.StringIO(content))
+        for row in reader:
+            try:
+                # 兼容不同列名
+                date_str = row.get("日期", row.get("date", "")).strip()
+                cigs_str = row.get("抽烟根数", row.get("cigarettes", "0")).strip()
 
-                    if not date_str:
-                        continue
-
-                    # 验证日期格式
-                    date.fromisoformat(date_str)
-                    cigarettes = int(cigs_str)
-
-                    records.append({
-                        "date": date_str,
-                        "cigarettes": cigarettes,
-                    })
-                except (ValueError, KeyError) as e:
-                    logger.warning(f"跳过无效行: {row} — {e}")
+                if not date_str:
                     continue
+
+                # 兼容多种日期格式：YYYY-MM-DD, YYYY/MM/DD, YYYY/M/D 等
+                parsed_date = _parse_date_flexible(date_str)
+                if parsed_date is None:
+                    logger.warning(f"无法解析日期: {date_str}")
+                    continue
+
+                date_iso = parsed_date.isoformat()  # 统一为 YYYY-MM-DD
+                cigarettes = int(cigs_str)
+
+                records.append({
+                    "date": date_iso,
+                    "cigarettes": cigarettes,
+                })
+            except (ValueError, KeyError) as e:
+                logger.warning(f"跳过无效行: {row} — {e}")
+                continue
     except Exception as e:
         logger.error(f"读取 CSV 失败: {e}")
 
