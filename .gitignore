@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+*.egg
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Runtime cache & user data
+cache/
+data/config.json
+data/lungmirror.db
+
+# Test output
+test_*.png
+final_test_*.png
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Virtual env
+venv/
+.venv/
+env/
+
+# Wallpaper BMP
+*.bmp
