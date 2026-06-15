@@ -18,6 +18,21 @@ LungMirror（肺镜）是一款运行于 Windows 系统托盘的轻量级**戒�
 
 ## 🖼️ 效果预览
 
+<p align="center">
+  <img src="docs/stage_damage.png" width="45%" alt="器质性损伤阶段 — 健康度 5">
+  <img src="docs/stage_recover.png" width="45%" alt="部分可逆恢复期 — 健康度 30">
+</p>
+<p align="center">
+  <em>左：器质性损伤阶段（健康度 5） | 右：部分可逆恢复期（健康度 30）</em>
+</p>
+<p align="center">
+  <img src="docs/stage_improving.png" width="45%" alt="良性恢复进行中 — 健康度 60">
+  <img src="docs/stage_health.png" width="45%" alt="良性恢复期 — 健康度 90">
+</p>
+<p align="center">
+  <em>左：良性恢复进行中（健康度 60） | 右：良性恢复期（健康度 90）</em>
+</p>
+
 壁纸由 8 个图层叠加渲染：
 
 1. **深色渐变背景** — NumPy 向量化生成，深邃夜空质感
