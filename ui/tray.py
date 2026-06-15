@@ -134,6 +134,7 @@ class TrayIcon(QObject):
     history_clicked = pyqtSignal()      # 查看历史趋势
     settings_clicked = pyqtSignal()      # 修改基本信息
     backfill_clicked = pyqtSignal()      # 历史吸烟补录
+    csv_settings_clicked = pyqtSignal()  # 外部数据源设置
     export_clicked = pyqtSignal()       # 导出数据 (CSV)
     about_clicked = pyqtSignal()        # 关于 LungMirror
     quit_clicked = pyqtSignal()         # 退出
@@ -155,6 +156,7 @@ class TrayIcon(QObject):
             ("---", None),
             ("查看历史趋势", self.history_clicked.emit),
             ("历史吸烟补录", self.backfill_clicked.emit),
+            ("外部数据源", self.csv_settings_clicked.emit),
             ("修改基本信息", self.settings_clicked.emit),
             ("导出数据 (CSV)", self._on_export),
             ("---", None),

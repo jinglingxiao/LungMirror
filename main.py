@@ -5,7 +5,7 @@ LungMirror 肺镜 — 主程序入口
 
 import sys
 import os
-from datetime import date
+from datetime import date, datetime
 
 # 确保项目目录在 Python 路径中
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +46,10 @@ class LungMirrorApp:
         self.daily_popup = None
         self.history_window = None
 
+        # CSV 同步状态
+        self._csv_sync_timer = None
+        self._csv_last_sync_hash = None  # 防止重复同步
+
     def run(self):
         """启动应用"""
         # 创建系统托盘
@@ -67,6 +71,9 @@ class LungMirrorApp:
             self._check_timer.timeout.connect(self._check_missing_days)
             self._check_timer.start(24 * 60 * 60 * 1000)
 
+            # 启动 CSV 外部数据同步定时器
+            self._setup_csv_sync_timer()
+
         return self.app.exec()
 
     def _connect_tray_signals(self):
@@ -75,6 +82,7 @@ class LungMirrorApp:
         self.tray.history_clicked.connect(self._show_history)
         self.tray.settings_clicked.connect(self._show_onboarding_edit)
         self.tray.backfill_clicked.connect(self._show_backfill)
+        self.tray.csv_settings_clicked.connect(self._show_csv_settings)
         self.tray.export_clicked.connect(self._export_csv)
         self.tray.about_clicked.connect(self._show_about)
         self.tray.quit_clicked.connect(self._quit_app)
@@ -224,6 +232,84 @@ class LungMirrorApp:
             "<hr>"
             "<p>所有健康度算法参数均来源于权威临床研究文献。</p>"
         )
+
+    # ── CSV 外部数据同步 ──────────────────────────────────────────────────
+
+    def _setup_csv_sync_timer(self):
+        """设置 CSV 同步定时器：每日 10:30 自动同步"""
+        csv_path = self.config.get("external_csv_path", "")
+        if not csv_path:
+            return
+
+        sync_time = self.config.get("csv_sync_time", "10:30")
+        try:
+            hour, minute = map(int, sync_time.split(":"))
+        except (ValueError, AttributeError):
+            hour, minute = 10, 30
+
+        # 计算距离下次同步时间的毫秒数
+        now = datetime.now()
+        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if target <= now:
+            # 今天的时间已过，设为明天
+            from datetime import timedelta
+            target += timedelta(days=1)
+
+        delay_ms = int((target - now).total_seconds() * 1000)
+
+        # 首次触发延迟
+        self._csv_sync_timer = QTimer()
+        self._csv_sync_timer.setSingleShot(True)
+        self._csv_sync_timer.timeout.connect(self._on_csv_sync_first)
+        self._csv_sync_timer.start(delay_ms)
+
+    def _on_csv_sync_first(self):
+        """首次 CSV 同步触发后，切换为每 24 小时定时"""
+        self._sync_csv_data()
+        # 切换为每 24 小时
+        self._csv_sync_timer = QTimer()
+        self._csv_sync_timer.timeout.connect(self._sync_csv_data)
+        self._csv_sync_timer.start(24 * 60 * 60 * 1000)
+
+    def _sync_csv_data(self):
+        """执行 CSV 数据同步"""
+        csv_path = self.config.get("external_csv_path", "")
+        if not csv_path:
+            return
+
+        from csv_sync import sync_csv_to_db
+        result = sync_csv_to_db(csv_path, self.db, self.config)
+
+        if result["added"] > 0 or result["updated"] > 0:
+            # 有数据变更，刷新壁纸
+            self.config = load_config()
+            self._refresh_wallpaper()
+            current_score = self.config.get("current_health_score", 50.0)
+            if self.tray:
+                self.tray.update_icon(current_score)
+                msg_parts = []
+                if result["added"] > 0:
+                    msg_parts.append(f"新增 {result['added']} 条")
+                if result["updated"] > 0:
+                    msg_parts.append(f"更新 {result['updated']} 条")
+                self.tray.show_bubble("外部数据同步", "、".join(msg_parts))
+        else:
+            logger_msg = f"CSV 同步完成：无新增/更新（跳过 {result['skipped']} 条）"
+            import logging
+            logging.getLogger("LungMirror").info(logger_msg)
+
+    def _show_csv_settings(self):
+        """显示 CSV 外部数据源设置对话框"""
+        from ui.csv_settings import CsvSettingsDialog
+        dialog = CsvSettingsDialog(self.config)
+        if dialog.exec():
+            # 用户确认，重新加载配置并重启定时器
+            self.config = load_config()
+            if self._csv_sync_timer:
+                self._csv_sync_timer.stop()
+            self._setup_csv_sync_timer()
+            # 立即尝试同步一次
+            self._sync_csv_data()
 
     def _quit_app(self):
         """退出应用"""

@@ -25,6 +25,8 @@ DEFAULT_CONFIG = {
     "last_record_date": None,    # YYYY-MM-DD
     "autostart_enabled": False,
     "recovery_ceiling": 100,     # 修复上限
+    "external_csv_path": "",     # 外部吸烟记录 CSV 路径（格式：日期,抽烟根数,备注）
+    "csv_sync_time": "10:30",    # 每日自动同步时间 HH:MM
 }
 
 
