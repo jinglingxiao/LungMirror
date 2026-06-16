@@ -132,6 +132,7 @@ class TrayIcon(QObject):
 
     record_clicked = pyqtSignal()       # 今日记录
     history_clicked = pyqtSignal()      # 查看历史趋势
+    scale_card_clicked = pyqtSignal()   # 阶段比对卡
     settings_clicked = pyqtSignal()      # 修改基本信息
     backfill_clicked = pyqtSignal()      # 历史吸烟补录
     csv_settings_clicked = pyqtSignal()  # 外部数据源设置
@@ -154,6 +155,7 @@ class TrayIcon(QObject):
         actions = [
             ("今日记录", self.record_clicked.emit),
             ("---", None),
+            ("\u25c6 阶段比对卡", self.scale_card_clicked.emit),
             ("查看历史趋势", self.history_clicked.emit),
             ("历史吸烟补录", self.backfill_clicked.emit),
             ("外部数据源", self.csv_settings_clicked.emit),

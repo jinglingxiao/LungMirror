@@ -887,3 +887,158 @@ def _draw_status_text(img, w, h, health_score, streak_days, cigarettes_today):
     # 投影 + 主文字
     draw.text((x + _s(2), text_y + _s(2)), text, fill=(0, 0, 0, 140), font=font)
     draw.text((x, text_y), text, fill=text_color, font=font)
+
+
+# ---------------------------------------------------------------------------
+# 色标比对卡生成 — 1~100 健康度肺部横向长图（无信息面板）
+# ---------------------------------------------------------------------------
+
+def _render_lung_only(w, h, score, params, seed):
+    """仅渲染肺部核心图层（背景+肺形+气道+焦油+血管+纹理+高光），不含信息面板和状态文字
+    正确处理 RENDER_SCALE：先以 2x 内部分辨率渲染，再 Lanczos 降采样到目标尺寸
+    """
+    rw, rh = w * RENDER_SCALE, h * RENDER_SCALE
+    canvas = _render_background(rw, rh, score)
+    canvas = Image.alpha_composite(canvas, _render_lung_outline(rw, rh, score, params))
+    canvas = Image.alpha_composite(canvas, _render_airways(rw, rh, score, params))
+    canvas = Image.alpha_composite(canvas, _render_tar_spots(rw, rh, score, params, seed))
+    canvas = Image.alpha_composite(canvas, _render_vessels(rw, rh, score, params, seed))
+    canvas = Image.alpha_composite(canvas, _render_texture(rw, rh, score, params, seed))
+    canvas = Image.alpha_composite(canvas, _render_gloss(rw, rh, score, params))
+    # Lanczos 降采样到目标分辨率
+    canvas = canvas.resize((w, h), Image.LANCZOS)
+    return canvas
+
+
+def generate_color_scale_card(
+    scores=None,
+    cell_width: int = 65,
+    cell_height: int = 78,
+    cols: int = 20,
+    label_h: int = 16,
+    gap_x: int = 3,
+    gap_y: int = 5,
+    output_path: str = None,
+) -> Image.Image:
+    """
+    生成 1~100 健康度色标比对卡 — 纯肺部图横向排列，带健康度数字标注
+
+    默认尺寸按 1080p 屏幕 90% 宽度设计（~1380px），5行20列一次显示完。
+
+    Args:
+        scores: 要生成的健康度列表，默认 range(1, 101)
+        cell_width: 每个单元格宽度（像素，最终输出分辨率）
+        cell_height: 每个单元格高度（像素）
+        cols: 每行多少个（超过则换行）
+        label_h: 底部数字标注区高度
+        gap_x: 水平间距
+        gap_y: 垂直间距
+        output_path: 如指定则保存到文件
+
+    Returns:
+        PIL.Image — 色标比对卡图像（RGBA）
+    """
+    if scores is None:
+        scores = list(range(1, 101))
+
+    rows = (len(scores) + cols - 1) // cols
+
+    # 总画布尺寸
+    total_w = cols * (cell_width + gap_x) - gap_x + 8   # 左右边距各4px
+    total_h = rows * (cell_height + gap_y + label_h) - gap_y + 8 + 24  # +24 标题区
+
+    card_canvas = Image.new("RGBA", (total_w, total_h), (18, 48, 45, 255))
+    card_draw = ImageDraw.Draw(card_canvas)
+
+    # 标题
+    title_font = _load_font(12, bold=True)
+    title_text = "LungMirror 肺部健康度色标"
+    tbbox = card_draw.textbbox((0, 0), title_text, font=title_font)
+    tw = tbbox[2] - tbbox[0]
+    card_draw.text(((total_w - tw) // 2, 4), title_text,
+                   fill=(200, 220, 210, 230), font=title_font)
+
+    # 偏移：标题下方开始
+    offset_y = 24
+    font_score = _load_font(10, bold=True)
+    font_stage = _load_font(7, light=True)
+
+    for idx, score in enumerate(scores):
+        col = idx % cols
+        row = idx // cols
+        x = 4 + col * (cell_width + gap_x)
+        y = offset_y + row * (cell_height + gap_y + label_h)
+
+        # ── 用固定种子保证同一分数每次渲染一致 ──
+        seed = 20260615 + score * 137
+        params = _compute_params(float(score), seed)
+
+        # 渲染纯肺部图（内部2x渲染+降采样）
+        try:
+            lung_img = _render_lung_only(cell_width, cell_height, float(score), params, seed)
+        except Exception:
+            # 降级：纯色方块
+            base_color = lung_color(float(score))
+            lung_img = Image.new("RGBA", (cell_width, cell_height),
+                                 base_color + (255,))
+
+        # 圆角矩形裁剪蒙版
+        mask = Image.new("L", (cell_width, cell_height), 0)
+        mdraw = ImageDraw.Draw(mask)
+        r = min(5, cell_width // 10, cell_height // 10)
+        _rounded_rect(mdraw, (0, 0, cell_width - 1, cell_height - 1), r, 255)
+
+        # 贴到画布上（带圆角蒙版）
+        cell_with_mask = Image.new("RGBA", (cell_width, cell_height), (0, 0, 0, 0))
+        cell_with_mask.paste(lung_img, mask=mask)
+        card_canvas.paste(cell_with_mask, (x, y), cell_with_mask)
+
+        # 边框
+        border_overlay = Image.new("RGBA", (cell_width, cell_height), (0, 0, 0, 0))
+        bdraw = ImageDraw.Draw(border_overlay)
+        border_color = (255, 255, 255, 35)
+        bdraw.rectangle([0, 0, cell_width - 1, cell_height - 1], outline=border_color, width=1)
+        card_canvas.paste(border_overlay, (x, y), border_overlay)
+
+        # ── 数字标注 ──
+        score_text = str(score)
+        sw = card_draw.textlength(score_text, font=font_score)
+        sx = x + (cell_width - sw) // 2
+        sy = y + cell_height + 2
+
+        # 颜色随分数渐变
+        if score < 35:
+            scolor = (255, 120, 110, 255)
+        elif score < 60:
+            scolor = (255, 190, 90, 255)
+        elif score < 80:
+            scolor = (120, 200, 255, 255)
+        else:
+            scolor = (100, 235, 160, 255)
+
+        card_draw.text((sx, sy), score_text, fill=scolor, font=font_score)
+
+        # 阶段标签（紧凑模式，只标关键分界）
+        show_stage = score in (1, 30, 31, 55, 56, 80, 81, 100)
+        if show_stage:
+            if score <= 30:
+                stage = "损伤"
+                stage_color = (255, 100, 100, 180)
+            elif score <= 55:
+                stage = "恢复"
+                stage_color = (255, 200, 80, 180)
+            elif score <= 80:
+                stage = "好转"
+                stage_color = (100, 190, 255, 180)
+            else:
+                stage = "健康"
+                stage_color = (80, 230, 140, 180)
+
+            stw = card_draw.textlength(stage, font=font_stage)
+            card_draw.text((x + (cell_width - stw) // 2, sy + 10), stage,
+                        fill=stage_color, font=font_stage)
+
+    if output_path:
+        card_canvas.save(output_path, "PNG")
+
+    return card_canvas

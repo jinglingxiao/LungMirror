@@ -2,8 +2,9 @@
 
 from datetime import date
 
+from PIL import Image
 from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, pyqtSignal, QPoint
-from PyQt6.QtGui import QFont, QColor, QCursor
+from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsDropShadowEffect,
@@ -13,6 +14,7 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QVBoxLayout,
     QWidget,
+    QDialog,
 )
 
 from config import load_config, save_config, update_config
@@ -150,6 +152,19 @@ class DailyPopup(QWidget):
         self.streak_label.setStyleSheet(f"color: {_REWARD}; border: none;")
         root.addWidget(self.streak_label)
         self._update_streak_label()
+
+        # ── 阶段比对卡按钮 ──────────────────────────────────────────
+        self.card_btn = QPushButton("🫁 阶段比对卡")
+        self.card_btn.setFont(QFont("Microsoft YaHei", 9))
+        self.card_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.card_btn.setFixedHeight(30)
+        self.card_btn.setStyleSheet(
+            f"QPushButton {{ background: rgba(90, 180, 140, 0.15); color: {_ACCENT}; "
+            f"border: 1px solid {_ACCENT}; border-radius: 6px; padding: 4px 0; }}"
+            f"QPushButton:hover {{ background: rgba(90, 180, 140, 0.3); }}"
+        )
+        self.card_btn.clicked.connect(self._show_color_scale_card)
+        root.addWidget(self.card_btn)
 
         # ── 提交按钮 ─────────────────────────────────────────────────
         self.submit_btn = QPushButton("提交记录")
@@ -307,3 +322,142 @@ class DailyPopup(QWidget):
         self.cigs_spin.setValue(0)
         self._update_streak_label()
         self._show_animated()
+
+    # ── 色标比对卡弹窗 ──────────────────────────────────────────────────
+
+    def _show_color_scale_card(self):
+        """显示色标比对卡弹窗（不溢出屏幕，可滚动）"""
+        dialog = ColorScaleDialog(self)
+        dialog.exec()
+
+
+class ColorScaleDialog(QDialog):
+    """色标比对卡弹窗 — 显示1~100健康度肺部色标，自适应屏幕一次展示完"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("肺部健康度色标比对卡")
+        self.setWindowFlags(
+            Qt.WindowType.Dialog
+            | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setStyleSheet("background: #1a2a28;")
+
+        self._setup_ui()
+        self._load_image()
+        self._fit_to_screen()
+
+    def _setup_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 12, 14, 14)
+        root.setSpacing(8)
+
+        # 标题栏
+        title_bar = QHBoxLayout()
+        title_bar.setSpacing(0)
+
+        title = QLabel("\u25c6 肺部健康度 \u00b7 阶段色标卡")
+        title.setFont(QFont("Microsoft YaHei", 11, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {_ACCENT}; border: none;")
+        title_bar.addWidget(title)
+        title_bar.addStretch()
+
+        close_btn = QPushButton("\u2715")
+        close_btn.setFixedSize(26, 26)
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        close_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {_FG_DIM}; "
+            f"border: none; font-size: 14px; border-radius: 13px; }}"
+            f"QPushButton:hover {{ background: rgba(255,80,60,0.25); color: #fff; }}"
+        )
+        close_btn.clicked.connect(self.close)
+        title_bar.addWidget(close_btn)
+        root.addLayout(title_bar)
+
+        # 提示文字
+        hint = QLabel("从暗红到粉红：每提升一分，你的肺就更接近它本来的样子")
+        hint.setFont(QFont("Microsoft YaHei", 9))
+        hint.setStyleSheet(f"color: {_FG_DIM}; border: none;")
+        root.addWidget(hint)
+
+        # 图片区域（直接放 QLabel，不用 ScrollArea）
+        self._image_label = QLabel()
+        self._image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._image_label.setStyleSheet("background: #142420; border: 1px solid #2a3a38; border-radius: 8px;")
+        root.addWidget(self._image_label, stretch=1)
+
+        # 底部说明
+        legend = QLabel(
+            "  \u25cf 1-30 \u635f\u4f24\u671f  \u25cf 31-55 \u6062\u590d\u4e2d  \u25cf 56-80 \u597d\u8f6c  \u25cf 81-100 \u5065\u5eb7\u671f"
+        )
+        legend.setFont(QFont("Microsoft YaHei", 9))
+        legend.setStyleSheet(f"color: {_FG_DIM}; border: none;")
+        root.addWidget(legend)
+
+    def _load_image(self):
+        """生成色标卡图片并按弹窗大小缩放"""
+        from render_engine import generate_color_scale_card
+        import tempfile
+        import os
+        import traceback
+
+        try:
+            # 生成色标卡
+            self._orig_img = generate_color_scale_card()
+            self._img_size = self._orig_img.size  # (w, h)
+        except Exception as e:
+            tb = traceback.format_exc()
+            self._image_label.setText(f"生成失败: {e}\n\n{tb}")
+            self._image_label.setWordWrap(True)
+            self._img_size = (600, 400)
+            self._orig_img = None
+
+    def _fit_to_screen(self):
+        """弹窗尺寸适配屏幕，图片缩放至一次展示完（无滚动条）"""
+        screen = QApplication.primaryScreen()
+        if not screen:
+            return
+
+        geo = screen.availableGeometry()
+        img_w, img_h = self._img_size
+
+        # 计算弹窗可用内容区：屏幕 92% 宽 × 85% 高，减去标题+提示+图例+边距
+        max_dialog_w = int(geo.width() * 0.92)
+        max_dialog_h = int(geo.height() * 0.85)
+        # 标题栏~35 + 提示~25 + 图例~25 + 上下边距~28 + 额外~10 = ~123
+        content_w = max_dialog_w - 32   # 左右各16
+        content_h = max_dialog_h - 123
+
+        # 图片缩放比：让图片完整显示在内容区内
+        scale_x = content_w / img_w if img_w > 0 else 1
+        scale_y = content_h / img_h if img_h > 0 else 1
+        scale = min(scale_x, scale_y, 1.0)  # 不放大，只缩小
+
+        display_w = int(img_w * scale)
+        display_h = int(img_h * scale)
+
+        # 弹窗大小 = 图片显示尺寸 + 边距
+        dialog_w = display_w + 32
+        dialog_h = display_h + 123
+        # 不超过屏幕最大值
+        dialog_w = min(dialog_w, max_dialog_w)
+        dialog_h = min(dialog_h, max_dialog_h)
+
+        self.setFixedSize(dialog_w, dialog_h)
+
+        # 缩放图片并显示
+        if self._orig_img is not None:
+            import tempfile, os
+            tmp_dir = tempfile.gettempdir()
+            tmp_path = os.path.join(tmp_dir, "lungmirror_color_scale.png")
+            # 缩放到显示尺寸
+            scaled = self._orig_img.resize((display_w, display_h), Image.LANCZOS)
+            scaled.save(tmp_path, "PNG")
+
+            pixmap = QPixmap(tmp_path)
+            self._image_label.setPixmap(pixmap)
+
+        # 居中显示
+        x = geo.x() + (geo.width() - dialog_w) // 2
+        y = geo.y() + (geo.height() - dialog_h) // 2
+        self.move(x, y)

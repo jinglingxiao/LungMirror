@@ -80,6 +80,7 @@ class LungMirrorApp:
         """连接托盘菜单信号"""
         self.tray.record_clicked.connect(self._show_daily_popup)
         self.tray.history_clicked.connect(self._show_history)
+        self.tray.scale_card_clicked.connect(self._show_scale_card)
         self.tray.settings_clicked.connect(self._show_onboarding_edit)
         self.tray.backfill_clicked.connect(self._show_backfill)
         self.tray.csv_settings_clicked.connect(self._show_csv_settings)
@@ -172,7 +173,13 @@ class LungMirrorApp:
             self.tray.update_icon(current_score)
 
     def _check_daily_record(self):
-        """检查今天是否已记录，未记录则弹出每日弹窗"""
+        """检查今天是否已记录，未记录则弹出每日弹窗。
+        如果已连接外部数据源（CSV），则跳过自动弹窗，由外部数据自动同步。"""
+        # 外部数据源已连接 → 不自动弹窗
+        csv_path = self.config.get("external_csv_path", "")
+        if csv_path and csv_path.strip():
+            return
+
         last_date = self.config.get("last_record_date")
         today = date.today().isoformat()
 
@@ -214,6 +221,12 @@ class LungMirrorApp:
         """显示历史趋势窗口"""
         self.history_window = HistoryWindow(self.db)
         self.history_window.show()
+
+    def _show_scale_card(self):
+        """显示阶段比对卡"""
+        from ui.daily_popup import ColorScaleDialog
+        dialog = ColorScaleDialog()
+        dialog.exec()
 
     def _export_csv(self):
         """导出 CSV 数据"""
